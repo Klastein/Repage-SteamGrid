@@ -73,7 +73,7 @@ namespace RepageInstaller {
     internal const long MaxZipDownloadBytes = 32L * 1024L * 1024L;
     internal const long MaxZipExtractedBytes = 64L * 1024L * 1024L;
     internal const int MaxZipEntries = 64;
-    internal static readonly string UserAgentStr = "RepageSteamGrid-Setup/4.9.2";
+    internal static readonly string UserAgentStr = "RepageSteamGrid-Setup/4.9.3";
     internal static object InstallLock = new object();
     internal static bool PickingFolder = false;
     internal static bool RestartingSteam = false;
@@ -118,7 +118,7 @@ namespace RepageInstaller {
       try { SetProcessDPIAware(); } catch {}
       try { File.WriteAllText(LogFilePath, "", Encoding.UTF8); } catch {}
       HtmlPayload = HtmlPayload.Replace("__SESSION_TOKEN__", SessionToken);
-      Log("BOOT", "Repage SteamGrid Setup v4.9.2 starting (OS=" + Environment.OSVersion + ", 64Bit=" + Environment.Is64BitProcess + ", Culture=" + OsLocale + ", Log=" + LogFilePath + ")");
+      Log("BOOT", "Repage SteamGrid Setup v4.9.3 starting (OS=" + Environment.OSVersion + ", 64Bit=" + Environment.Is64BitProcess + ", Culture=" + OsLocale + ", Log=" + LogFilePath + ")");
       AppDomain.CurrentDomain.AssemblyResolve += ResolveEmbeddedAssembly;
       try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | (SecurityProtocolType)12288 | SecurityProtocolType.Tls; }
       catch { try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; } catch {} }
@@ -1712,6 +1712,7 @@ namespace RepageInstaller {
         "\"steamRunning\":" + (IsSteamRunning() ? "true" : "false") + "," +
         "\"autoEnabled\":" + (AutoEnabledInConfig ? "true" : "false") + "," +
         "\"configCleanPending\":" + (ConfigCleanPending ? "true" : "false") + "," +
+        "\"devTest\":" + (IsDevTestBuild() ? "true" : "false") + "," +
         "\"customFolder\":" + (!string.IsNullOrEmpty(CustomSelectedPath) ? "true" : "false") + "," +
         "\"steamPath\":\"" + EscapeJson(shownPath) + "\"," +
         "\"hasMillennium\":" + (HasMillennium ? "true" : "false") + "," +
@@ -1719,6 +1720,329 @@ namespace RepageInstaller {
         "\"latestVersion\":\"" + EscapeJson(LatestVersion) + "\"," +
         "\"error\":\"" + EscapeJson(LastError) + "\"" +
       "}";
+    }
+
+    static bool IsDevTestBuild() {
+#if DEV_TEST
+      return true;
+#else
+      return false;
+#endif
+    }
+
+    static string RunDevSelfTestSuite() {
+#if !DEV_TEST
+      return "{\"ok\":false,\"passed\":0,\"total\":0,\"log\":\"DEV_TEST disabled\"}";
+#else
+      StringBuilder tlog = new StringBuilder();
+      int passed = 0, total = 0;
+      string origSteam = SteamDir, origPlugins = PluginsDir, origCustom = CustomSelectedPath, origVer = InstalledVersion;
+      bool origAuto = AutoEnabledInConfig, origDidAuto = DidAutoEnableThisSession, origDidUn = DidUninstallThisSession, origPend = ConfigCleanPending;
+      bool origHasMill = HasMillennium;
+      string tx = Guid.NewGuid().ToString("N").Substring(0, 8);
+      string sbx = Path.Combine(Path.GetTempPath(), "Repage_SelfTest_" + tx);
+      string realCfg = FindMillenniumConfigPath();
+      byte[] realCfgBackupBytes = null;
+      string realCfgOrigSha = "";
+      string realCfgTempBak = Path.Combine(Path.GetTempPath(), "Repage_DevTest_RealCfg_" + tx + ".bak");
+
+      Action<string> TLog = (m) => { tlog.AppendLine("[" + DateTime.Now.ToString("HH:mm:ss.fff") + "] " + m); };
+      Func<string, Func<bool, string>, bool> RunCase = (name, body) => {
+        total++;
+        try {
+          string detail = body(true);
+          passed++;
+          TLog("[PASS] " + name + (string.IsNullOrEmpty(detail) ? "" : (" -> " + detail)));
+          return true;
+        } catch (Exception ex) {
+          TLog("[FAIL] " + name + " -> " + ex.Message);
+          return false;
+        }
+      };
+
+      try {
+        TLog("=== REPAGE SETUP DEV AUTO-TEST SUITE (tx=" + tx + ") ===");
+        TLog("Ambiente inicial: SteamDir=" + origSteam + " | PluginsDir=" + origPlugins + " | InstalledVer=" + origVer + " | SteamRunning=" + IsSteamRunning());
+        if (!string.IsNullOrEmpty(realCfg) && File.Exists(realCfg)) {
+          realCfgBackupBytes = File.ReadAllBytes(realCfg);
+          realCfgOrigSha = ComputeFileSha256(realCfg);
+          File.WriteAllBytes(realCfgTempBak, realCfgBackupBytes);
+          TLog("[BACKUP] config.json real salvo em memoria + " + realCfgTempBak + " (" + realCfgBackupBytes.Length + " bytes, SHA-256=" + realCfgOrigSha + ")");
+        } else {
+          TLog("[BACKUP] Nenhum config.json real existente no momento.");
+        }
+
+        Directory.CreateDirectory(sbx);
+        string fakeZip = Path.Combine(sbx, "test_pkg.zip");
+        using (FileStream zfs = new FileStream(fakeZip, FileMode.Create, FileAccess.Write))
+        using (ZipArchive za = new ZipArchive(zfs, ZipArchiveMode.Create)) {
+          var pj = za.CreateEntry("repage-steamgrid/plugin.json");
+          using (var sw = new StreamWriter(pj.Open(), new UTF8Encoding(false))) sw.Write("{\"name\":\"repage-steamgrid\",\"version\":\"6.2.3\"}");
+          var mj = za.CreateEntry("repage-steamgrid/metadata.json");
+          using (var sw = new StreamWriter(mj.Open(), new UTF8Encoding(false))) sw.Write("{\"version\":\"6.2.3\"}");
+          var ml = za.CreateEntry("repage-steamgrid/backend/main.lua");
+          using (var sw = new StreamWriter(ml.Open(), new UTF8Encoding(false))) sw.Write("return {}");
+          var il = za.CreateEntry("repage-steamgrid/backend/icons.lua");
+          using (var sw = new StreamWriter(il.Open(), new UTF8Encoding(false))) sw.Write("return {}");
+          var dx = za.CreateEntry("repage-steamgrid/.millennium/dist/index.js");
+          byte[] rndBuf = new byte[12000]; new Random(42).NextBytes(rndBuf);
+          using (var sw = new StreamWriter(dx.Open(), new UTF8Encoding(false))) sw.Write("/* test " + Convert.ToBase64String(rndBuf) + " */");
+        }
+        string fakeZipSha = ComputeFileSha256(fakeZip);
+        TLog("[PREP] Pacote ZIP de teste criado (SHA-256=" + fakeZipSha + ")");
+
+        RunCase("T01 Pasta SEM Millennium (steam.exe apenas)", (_) => {
+          string noMill = Path.Combine(sbx, "Steam_NoMill");
+          Directory.CreateDirectory(noMill);
+          File.WriteAllText(Path.Combine(noMill, "steam.exe"), "MZ");
+          DetectSteamAndMillennium(noMill);
+          if (HasMillennium) throw new Exception("Detectou Millennium indevidamente em pasta vazia!");
+          return "HasMillennium=False confirmado";
+        });
+
+        string vRoot = Path.Combine(sbx, "Steam_Virgin");
+        string vPlug = Path.Combine(vRoot, "millennium", "plugins");
+        string vTarget = Path.Combine(vPlug, "repage-steamgrid");
+        string vCfg = Path.Combine(vRoot, "millennium", "config", "config.json");
+
+        RunCase("T02 Instalacao limpa em Millennium VIRGEM (sem config.json)", (_) => {
+          Directory.CreateDirectory(vPlug);
+          File.WriteAllText(Path.Combine(vRoot, "steam.exe"), "MZ");
+          File.WriteAllText(Path.Combine(vRoot, "millennium", "millennium.dll"), "MZ");
+          DetectSteamAndMillennium(vRoot);
+          if (!HasMillennium || !string.IsNullOrEmpty(InstalledVersion)) throw new Exception("Deteccao inicial incorreta: hasMill=" + HasMillennium + ", ver=" + InstalledVersion);
+          string stg = Path.Combine(sbx, "stg1"); string outSha;
+          int cnt = ExtractAndVerifyZipToDir(fakeZip, fakeZipSha, stg, out outSha);
+          Directory.CreateDirectory(vTarget);
+          CopyDirectoryRecursive(stg, vTarget);
+          bool enOk = SetPluginEnabledInMillennium(true);
+          bool verOk = IsPluginEnabledInMillennium();
+          if (!enOk || !verOk || !File.Exists(vCfg)) throw new Exception("Falhou ao criar/ativar config.json virgem: enOk=" + enOk + ", verOk=" + verOk);
+          byte[] rawB = File.ReadAllBytes(vCfg);
+          if (rawB.Length >= 3 && rawB[0] == 0xEF && rawB[1] == 0xBB && rawB[2] == 0xBF) throw new Exception("config.json gravado com BOM!");
+          DetectSteamAndMillennium(vRoot);
+          if (InstalledVersion != "6.2.3") throw new Exception("InstalledVersion esperada 6.2.3, obteve " + InstalledVersion);
+          return "Arquivos=" + cnt + ", config.json criado sem BOM, autoEnabled=True, ver=6.2.3";
+        });
+
+        RunCase("T03 config.json existente SEM chave 'plugins' (preservando general/themes)", (_) => {
+          string noPlugJson = "{\n  \"general\": { \"injectCSS\": true },\n  \"themes\": { \"activeTheme\": \"Aika\" }\n}\n";
+          File.WriteAllText(vCfg, noPlugJson, new UTF8Encoding(false));
+          if (!SetPluginEnabledInMillennium(true) || !IsPluginEnabledInMillennium()) throw new Exception("Nao injetou plugins.enabledPlugins!");
+          string after = File.ReadAllText(vCfg, Encoding.UTF8);
+          if (!IsValidJsonObject(after) || !after.Contains("\"Aika\"") || !after.Contains("\"injectCSS\"")) throw new Exception("Perdeu chaves existentes!");
+          return "Injetado preservando general/themes intactos";
+        });
+
+        RunCase("T04 config.json multi-plugin (steam-librarian) + escape Unicode \\u002d", (_) => {
+          string mpJson = "{\n  \"plugins\": {\n    \"enabledPlugins\": [\n      \"steam-librarian\"\n    ]\n  }\n}\n";
+          File.WriteAllText(vCfg, mpJson, new UTF8Encoding(false));
+          if (!SetPluginEnabledInMillennium(true) || !IsPluginEnabledInMillennium()) throw new Exception("Falhou ao adicionar em multi-plugin!");
+          string after = File.ReadAllText(vCfg, Encoding.UTF8);
+          if (!after.Contains("steam-librarian") || !after.Contains("repage-steamgrid")) throw new Exception("Lista incompleta: " + after);
+          string escJson = "{\n  \"plugins\": {\n    \"enabledPlugins\": [\n      \"repage\\u002dsteamgrid\"\n    ]\n  }\n}\n";
+          File.WriteAllText(vCfg, escJson, new UTF8Encoding(false));
+          if (!IsPluginEnabledInMillennium()) throw new Exception("Nao reconheceu escape \\u002d!");
+          File.WriteAllText(vCfg, after, new UTF8Encoding(false));
+          return "Multi-plugin preservado + escape Unicode validado";
+        });
+
+        RunCase("T05 Protecao anti-corrupcao em schema inesperado e JSON quebrado", (_) => {
+          string badSchema = "{\n  \"plugins\": {\n    \"enabledPlugins\": [123, null]\n  }\n}\n";
+          File.WriteAllText(vCfg, badSchema, new UTF8Encoding(false));
+          string h1 = ComputeFileSha256(vCfg);
+          if (SetPluginEnabledInMillennium(true)) throw new Exception("Deveria recusar array misto [123, null]!");
+          if (ComputeFileSha256(vCfg) != h1) throw new Exception("Alterou arquivo com schema inesperado!");
+          string broken = "{ broken json ";
+          File.WriteAllText(vCfg, broken, new UTF8Encoding(false));
+          string h2 = ComputeFileSha256(vCfg);
+          if (SetPluginEnabledInMillennium(true)) throw new Exception("Deveria recusar JSON quebrado!");
+          if (ComputeFileSha256(vCfg) != h2) throw new Exception("Alterou JSON quebrado!");
+          return "Recusou ambos sem tocar nos bytes";
+        });
+
+        RunCase("T06 Desinstalacao padrao (cleanConfig=false preserva config.json)", (_) => {
+          string mpJson = "{\n  \"plugins\": {\n    \"enabledPlugins\": [\n      \"steam-librarian\",\n      \"repage-steamgrid\"\n    ]\n  }\n}\n";
+          File.WriteAllText(vCfg, mpJson, new UTF8Encoding(false));
+          DetectSteamAndMillennium(vRoot);
+          string uErr = UninstallPlugin(false);
+          if (!string.IsNullOrEmpty(uErr) || Directory.Exists(vTarget)) throw new Exception("Falhou ao remover pasta: " + uErr);
+          if (!IsPluginEnabledInMillennium() || ConfigCleanPending) throw new Exception("Deveria manter entrada na config quando cleanConfig=false!");
+          return "Pasta removida e config preservada para retorno";
+        });
+
+        RunCase("T07 Reinstalacao + Desinstalacao limpa (cleanConfig=true)", (_) => {
+          Directory.CreateDirectory(vTarget);
+          CopyDirectoryRecursive(Path.Combine(sbx, "stg1"), vTarget);
+          DetectSteamAndMillennium(vRoot);
+          string uErr = UninstallPlugin(true);
+          if (!string.IsNullOrEmpty(uErr) || Directory.Exists(vTarget)) throw new Exception("Falhou ao remover pasta: " + uErr);
+          if (IsPluginEnabledInMillennium() || ConfigCleanPending) throw new Exception("Entrada ainda ficou na config!");
+          string after = File.ReadAllText(vCfg, Encoding.UTF8);
+          if (!after.Contains("steam-librarian")) throw new Exception("Apagou steam-librarian por engano!");
+          return "Pasta removida + repage-steamgrid removido + steam-librarian intacto";
+        });
+
+        RunCase("T08 Bloqueios de seguranca (destinos elevados, URLs, SHA-256)", (_) => {
+          string r;
+          if (IsValidElevatedPluginTarget("C:\\Windows\\System32\\repage-steamgrid", vRoot, out r)) throw new Exception("Aceitou System32!");
+          if (IsValidElevatedPluginTarget(Path.Combine(vPlug, "outro-plugin"), vRoot, out r)) throw new Exception("Aceitou outra pasta!");
+          if (!IsValidElevatedPluginTarget(vTarget, vRoot, out r)) throw new Exception("Rejeitou destino valido: " + r);
+          if (IsAllowedGithubDownloadUrl("https://evil.com/x.zip", true)) throw new Exception("Aceitou URL maliciosa!");
+          if (!IsAllowedGithubDownloadUrl("https://github.com/Klastein/Repage-SteamGrid/releases/download/v6.2.3/Repage_SteamGrid_6.2.3.zip", false)) throw new Exception("Rejeitou URL oficial!");
+          bool missCaught = false;
+          try { string s2; ExtractAndVerifyZipToDir(fakeZip, "", Path.Combine(sbx, "stg_bad"), out s2); } catch (Exception ex) { if (ex.Message.Contains("ERR_SHA256_MISSING")) missCaught = true; }
+          if (!missCaught) throw new Exception("Nao bloqueou SHA-256 ausente!");
+          return "Todos os guards ativos";
+        });
+
+        RunCase("T09 Remocao do config.json e recriacao automatica + re-verificacao", (_) => {
+          if (File.Exists(vCfg)) File.Delete(vCfg);
+          if (IsPluginEnabledInMillennium()) throw new Exception("Reportou ativo sem config.json!");
+          Directory.CreateDirectory(vTarget);
+          CopyDirectoryRecursive(Path.Combine(sbx, "stg1"), vTarget);
+          DetectSteamAndMillennium(vRoot);
+          if (!SetPluginEnabledInMillennium(true) || !IsPluginEnabledInMillennium()) throw new Exception("Nao recriou config.json ausente!");
+          return "Recriado e verificado ativo mesmo sem arquivo previo";
+        });
+
+        RunCase("T10 Teste com backup e restauracao SHA-256 do config.json REAL do PC", (_) => {
+          SteamDir = origSteam; PluginsDir = origPlugins; CustomSelectedPath = origCustom;
+          string curReal = FindMillenniumConfigPath();
+          if (string.IsNullOrEmpty(curReal) || !File.Exists(curReal)) return "SKIP_REAL (sem config.json real instalado)";
+          if (!IsValidJsonObject(File.ReadAllText(curReal, Encoding.UTF8).TrimStart('\uFEFF'))) throw new Exception("config.json real invalido!");
+          bool wasEn = IsPluginEnabledInMillennium();
+          if (CanWriteToDirectory(Path.GetDirectoryName(curReal))) {
+            bool opOk = SetPluginEnabledInMillennium(!wasEn);
+            TLog("  [T10] Alternancia temporaria no config real ok=" + opOk + " -> restaurando original...");
+            File.WriteAllBytes(curReal, realCfgBackupBytes);
+          }
+          string afterSha = ComputeFileSha256(curReal);
+          if (afterSha != realCfgOrigSha) throw new Exception("SHA-256 pos-restauracao divergiu! esperado=" + realCfgOrigSha + " atual=" + afterSha);
+          return "Leitura/alternancia/restauracao real 100% identica (SHA-256=" + afterSha + ", ativo=" + wasEn + ")";
+        });
+
+        RunCase("T11 Millennium v2 legado (Steam\\ext\\config.json + Steam\\plugins)", (_) => {
+          string v2Root = Path.Combine(sbx, "Steam_MillV2");
+          string v2Ext = Path.Combine(v2Root, "ext");
+          string v2Plug = Path.Combine(v2Root, "plugins");
+          string v2Cfg = Path.Combine(v2Ext, "config.json");
+          string v2Target = Path.Combine(v2Plug, "repage-steamgrid");
+          Directory.CreateDirectory(v2Ext);
+          Directory.CreateDirectory(v2Plug);
+          File.WriteAllText(Path.Combine(v2Root, "steam.exe"), "MZ");
+          File.WriteAllText(Path.Combine(v2Ext, "millennium.dll"), "MZ");
+          DetectSteamAndMillennium(v2Root);
+          if (!HasMillennium || !string.Equals(PluginsDir, v2Plug, StringComparison.OrdinalIgnoreCase)) throw new Exception("Deteccao v2 falhou: hasMill=" + HasMillennium + ", plugins=" + PluginsDir);
+          Directory.CreateDirectory(v2Target);
+          CopyDirectoryRecursive(Path.Combine(sbx, "stg1"), v2Target);
+          if (!SetPluginEnabledInMillennium(true) || !File.Exists(v2Cfg) || !IsPluginEnabledInMillennium()) throw new Exception("Falhou criar/ativar ext\\config.json!");
+          string uErr = UninstallPlugin(true);
+          if (!string.IsNullOrEmpty(uErr) || Directory.Exists(v2Target) || IsPluginEnabledInMillennium()) throw new Exception("Falhou desinstalacao limpa v2: " + uErr);
+          return "v2 detectado, ext\\config.json criado/ativado e limpo";
+        });
+
+        RunCase("T12 Junction NTFS real (mklink /J) no meio do caminho bloqueada", (_) => {
+          string jSteam = Path.Combine(sbx, "Steam_Junc");
+          string jExtTarget = Path.Combine(sbx, "External_Outside");
+          string jLink = Path.Combine(jSteam, "millennium");
+          Directory.CreateDirectory(jSteam);
+          Directory.CreateDirectory(Path.Combine(jExtTarget, "plugins", "repage-steamgrid"));
+          Directory.CreateDirectory(Path.Combine(jExtTarget, "config"));
+          File.WriteAllText(Path.Combine(jSteam, "steam.exe"), "MZ");
+          File.WriteAllText(Path.Combine(jExtTarget, "config", "config.json"), "{\"plugins\":{\"enabledPlugins\":[]}}", new UTF8Encoding(false));
+          var psi = new ProcessStartInfo("cmd.exe", "/c mklink /J \"" + jLink + "\" \"" + jExtTarget + "\"");
+          psi.CreateNoWindow = true; psi.UseShellExecute = false;
+          using (var p = Process.Start(psi)) { p.WaitForExit(4000); }
+          try {
+            if (!Directory.Exists(jLink) || !IsReparsePoint(jLink)) throw new Exception("Nao foi possivel criar junction NTFS de teste");
+            string deepTarget = Path.Combine(jLink, "plugins", "repage-steamgrid");
+            string deepCfg = Path.Combine(jLink, "config", "config.json");
+            if (!HasReparsePointInChain(deepTarget) || !HasReparsePointInChain(deepCfg)) throw new Exception("HasReparsePointInChain nao detectou junction ancestral!");
+            string reason;
+            if (IsValidElevatedPluginTarget(deepTarget, jSteam, out reason)) throw new Exception("IsValidElevatedPluginTarget permitiu junction ancestral!");
+            SteamDir = jSteam; PluginsDir = Path.Combine(jLink, "plugins");
+            if (SetPluginEnabledInMillennium(true)) throw new Exception("SetPluginEnabledInMillennium escreveu atraves de junction!");
+            return "Junction real bloqueada em toda cadeia (reason=" + reason + ")";
+          } finally {
+            try { if (Directory.Exists(jLink)) Directory.Delete(jLink, false); } catch {}
+          }
+        });
+
+        RunCase("T13 Arquivo travado em uso (FileShare.None) retorna ERR_UNINSTALL_LOCKED sem corromper", (_) => {
+          Directory.CreateDirectory(vTarget);
+          CopyDirectoryRecursive(Path.Combine(sbx, "stg1"), vTarget);
+          DetectSteamAndMillennium(vRoot);
+          string lockFile = Path.Combine(vTarget, "backend", "main.lua");
+          using (FileStream lfs = new FileStream(lockFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) {
+            string err = UninstallPlugin(false);
+            if (err != "ERR_UNINSTALL_LOCKED") throw new Exception("Esperava ERR_UNINSTALL_LOCKED, obteve: " + err);
+            if (!File.Exists(Path.Combine(vTarget, "plugin.json"))) throw new Exception("Apagou arquivos parcialmente mesmo travado!");
+          }
+          return "Lock detectado previamente e pasta preservada intacta";
+        });
+
+        RunCase("T14 ZIPs hostis (SHA divergente, ZipSlip ../../evil.txt e payload.exe fora da allowlist)", (_) => {
+          bool shaCaught = false;
+          try { string s0; ExtractAndVerifyZipToDir(fakeZip, new string('0', 64), Path.Combine(sbx, "stg_s0"), out s0); } catch (Exception ex) { if (ex.Message.Contains("ERR_SHA256_MISMATCH")) shaCaught = true; }
+          if (!shaCaught) throw new Exception("Nao bloqueou SHA-256 divergente!");
+          string slipZip = Path.Combine(sbx, "zipslip.zip");
+          using (FileStream zfs = new FileStream(slipZip, FileMode.Create, FileAccess.Write))
+          using (ZipArchive za = new ZipArchive(zfs, ZipArchiveMode.Create)) {
+            byte[] rb = new byte[6000]; new Random(7).NextBytes(rb);
+            using (var sw = new StreamWriter(za.CreateEntry("repage-steamgrid/../../evil.txt").Open(), new UTF8Encoding(false))) sw.Write(Convert.ToBase64String(rb));
+          }
+          bool slipCaught = false;
+          try { string s1; ExtractAndVerifyZipToDir(slipZip, ComputeFileSha256(slipZip), Path.Combine(sbx, "stg_s1"), out s1); } catch (Exception ex) { if (ex.Message.Contains("ERR_INVALID_ZIP")) slipCaught = true; }
+          if (!slipCaught || File.Exists(Path.Combine(sbx, "evil.txt"))) throw new Exception("Falhou bloquear ZipSlip!");
+          string exeZip = Path.Combine(sbx, "badexe.zip");
+          using (FileStream zfs = new FileStream(exeZip, FileMode.Create, FileAccess.Write))
+          using (ZipArchive za = new ZipArchive(zfs, ZipArchiveMode.Create)) {
+            byte[] rb = new byte[6000]; new Random(9).NextBytes(rb);
+            using (var sw = new StreamWriter(za.CreateEntry("repage-steamgrid/payload.exe").Open(), new UTF8Encoding(false))) sw.Write(Convert.ToBase64String(rb));
+          }
+          bool exeCaught = false;
+          try { string s2; ExtractAndVerifyZipToDir(exeZip, ComputeFileSha256(exeZip), Path.Combine(sbx, "stg_s2"), out s2); } catch (Exception ex) { if (ex.Message.Contains("ERR_INVALID_ZIP")) exeCaught = true; }
+          if (!exeCaught) throw new Exception("Nao bloqueou payload.exe fora da allowlist!");
+          return "SHA divergente, ZipSlip e payload.exe bloqueados";
+        });
+
+        RunCase("T15 Casos extremos de JSON ({}, plugins vazio {}, plugins null)", (_) => {
+          DetectSteamAndMillennium(vRoot);
+          File.WriteAllText(vCfg, "{}", new UTF8Encoding(false));
+          if (!SetPluginEnabledInMillennium(true) || !IsPluginEnabledInMillennium() || !IsValidJsonObject(File.ReadAllText(vCfg, Encoding.UTF8))) throw new Exception("Falhou em {} vazio!");
+          File.WriteAllText(vCfg, "{\n  \"plugins\": {}\n}\n", new UTF8Encoding(false));
+          if (!SetPluginEnabledInMillennium(true) || !IsPluginEnabledInMillennium() || !IsValidJsonObject(File.ReadAllText(vCfg, Encoding.UTF8))) throw new Exception("Falhou em plugins vazio {}!");
+          File.WriteAllText(vCfg, "{\n  \"plugins\": null\n}\n", new UTF8Encoding(false));
+          string hNull = ComputeFileSha256(vCfg);
+          if (SetPluginEnabledInMillennium(true)) throw new Exception("Deveria recusar plugins: null!");
+          if (ComputeFileSha256(vCfg) != hNull) throw new Exception("Alterou arquivo com plugins: null!");
+          return "{} e plugins:{} ativados com JSON valido; plugins:null recusado intacto";
+        });
+      } finally {
+        SteamDir = origSteam; PluginsDir = origPlugins; CustomSelectedPath = origCustom;
+        InstalledVersion = origVer; AutoEnabledInConfig = origAuto; DidAutoEnableThisSession = origDidAuto;
+        DidUninstallThisSession = origDidUn; ConfigCleanPending = origPend; HasMillennium = origHasMill;
+        if (realCfgBackupBytes != null && !string.IsNullOrEmpty(realCfg) && File.Exists(realCfg)) {
+          try {
+            string curSha = ComputeFileSha256(realCfg);
+            if (curSha != realCfgOrigSha) {
+              File.WriteAllBytes(realCfg, realCfgBackupBytes);
+              TLog("[RESTORE] config.json real restaurado do backup (SHA-256=" + ComputeFileSha256(realCfg) + ")");
+            } else {
+              TLog("[RESTORE_VERIFY] config.json real confirmado intacto (SHA-256=" + curSha + ")");
+            }
+          } catch (Exception rEx) {
+            TLog("[RESTORE_WARN] Falha ao restaurar automaticamente (backup em " + realCfgTempBak + "): " + rEx.Message);
+          }
+        }
+        try { if (File.Exists(realCfgTempBak)) File.Delete(realCfgTempBak); } catch {}
+        try { if (Directory.Exists(sbx)) { SafeCleanDirectoryContents(sbx); Directory.Delete(sbx, true); } } catch {}
+        DetectSteamAndMillennium(CustomSelectedPath);
+        TLog("[CLEANUP] Sandbox removida e ambiente restaurado: " + passed + "/" + total + " testes passaram.");
+      }
+      return "{\"ok\":" + (passed == total ? "true" : "false") + ",\"passed\":" + passed + ",\"total\":" + total + ",\"log\":\"" + EscapeJson(tlog.ToString()) + "\"}";
+#endif
     }
 
     static void HandleHttpRequest(HttpListenerContext ctx) {
@@ -1773,13 +2097,17 @@ namespace RepageInstaller {
         if (p == "/api/check") {
           CheckGithubLatest();
           DetectSteamAndMillennium(CustomSelectedPath);
+          AutoEnabledInConfig = IsPluginEnabledInMillennium();
+          Log("API_CHECK", "Online=" + IsOnline + " | HasMill=" + HasMillennium + " | Installed=" + InstalledVersion + " | Latest=" + LatestVersion + " | AutoEnabled=" + AutoEnabledInConfig + " | SteamRunning=" + IsSteamRunning());
           SendJson(res, BuildStatusJson(false));
           return;
         }
         if (p == "/api/reset-folder") {
+          Log("API_RESET_FOLDER", "Resetting custom folder to automatic detection");
           CustomSelectedPath = "";
           SteamDir = "";
           DetectSteamAndMillennium("");
+          AutoEnabledInConfig = IsPluginEnabledInMillennium();
           SendJson(res, BuildStatusJson(false));
           return;
         }
@@ -1841,16 +2169,23 @@ namespace RepageInstaller {
           SendJson(res, "{\"status\":\"" + EscapeJson(InstallStatus) + "\",\"percent\":" + InstallPercent + ",\"stepCode\":\"" + EscapeJson(InstallStepCode) + "\",\"kb\":" + DownloadedKb + ",\"steamRunning\":" + (IsSteamRunning() ? "true" : "false") + ",\"autoEnabled\":" + (AutoEnabledInConfig ? "true" : "false") + ",\"error\":\"" + EscapeJson(LastError) + "\"}");
           return;
         }
+        if (p == "/api/dev-selftest") {
+          string stJson = RunDevSelfTestSuite();
+          SendJson(res, stJson);
+          return;
+        }
         if (p == "/api/open-folder") {
           string basePlugins = !string.IsNullOrEmpty(PluginsDir) ? PluginsDir : Path.Combine(SteamDir, "plugins");
           string target = Path.Combine(basePlugins, "repage-steamgrid");
           if (!Directory.Exists(target)) target = Directory.Exists(basePlugins) ? basePlugins : SteamDir;
+          Log("API_OPEN_FOLDER", "Opening folder: " + target);
           if (Directory.Exists(target)) { try { Process.Start("explorer.exe", "\"" + target + "\""); } catch {} }
           SendJson(res, "{\"ok\":true}");
           return;
         }
         if (p == "/api/restart-steam") {
           string mode = req.QueryString["mode"] ?? "restart";
+          Log("API_STEAM", "Requested Steam action mode=" + mode + " (SteamRunning=" + IsSteamRunning() + ", DidAutoEnable=" + DidAutoEnableThisSession + ", DidUninstall=" + DidUninstallThisSession + ")");
           Thread st = new Thread(() => {
             if (mode == "start") LaunchSteamOnly();
             else SafeRestartSteam();

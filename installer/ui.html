@@ -115,6 +115,9 @@ body.is-dragging .mascot-stage{transition:none}
 .uninst-chk{margin-top:10px;padding:9px 12px;border-radius:10px;border:1px solid rgba(155,134,201,.28);background:rgba(255,255,255,.035);color:#ddd5f4;font-size:12px;font-weight:600;display:inline-flex;align-items:center;gap:9px;cursor:pointer;user-select:none;transition:.15s}
 .uninst-chk:hover{border-color:rgba(196,178,240,.5);background:rgba(255,255,255,.06);color:#fff}
 .uninst-chk input{width:15px;height:15px;accent-color:#7c63b8;cursor:pointer;margin:0}
+.dev-test-btn{height:30px;padding:0 11px;border-radius:999px;border:1px solid rgba(109,227,171,.58);background:rgba(42,118,84,.28);color:#b7f9d9;font-size:11.5px;font-weight:750;cursor:pointer;display:none;align-items:center;gap:5px;transition:.15s}
+.dev-test-btn:hover{background:rgba(42,118,84,.52);border-color:#7ef2ba;color:#fff}
+.dev-log-pre{margin:0;padding:10px 12px;border-radius:10px;background:#07060c;border:1px solid rgba(155,134,201,.32);color:#d7d0eb;font-family:Consolas,monospace;font-size:11px;line-height:1.45;max-height:270px;overflow:auto;white-space:pre-wrap;word-break:break-word}
 .confirm-backdrop{position:fixed;inset:0;z-index:99998;display:none;align-items:center;justify-content:center;padding:24px;background:rgba(4,4,9,.72);backdrop-filter:blur(8px)}
 .confirm-backdrop.is-open{display:flex;animation:ddPop .16s ease-out}
 .confirm-box{width:min(440px,100%);padding:20px 22px;border-radius:16px;background:linear-gradient(160deg,rgba(24,20,38,.98),rgba(11,10,18,.99));border:1.5px solid rgba(155,134,201,.48);box-shadow:0 22px 54px rgba(0,0,0,.78);display:flex;flex-direction:column;gap:12px}
@@ -151,6 +154,8 @@ body.is-edit-mode [data-drag-key].is-selected-drag{outline:2px solid #d4c6fa;box
       <div class="brand-words"><b>REPAGE</b><span>STEAMGRID</span></div>
     </div>
     <div class="top-tools">
+      <button type="button" class="dev-test-btn" id="btnDevSelfTest" onclick="playSound('click');runDevSelfTest()">🧪 Auto-Teste</button>
+      <button type="button" class="dev-test-btn" id="btnDevCopyLog" onclick="playSound('click');copyManualDevLog()" style="border-color:rgba(155,134,201,.58);background:rgba(94,75,134,.28);color:#e4dafc">📋 Log</button>
       <span class="pill-badge" id="pillRelease">✦ Fluxuos Setup</span>
       <div class="dd-wrap" id="langDd">
         <button type="button" class="dd-btn" id="langBtn" onclick="toggleLangMenu(event)">
@@ -951,6 +956,9 @@ function renderState(mode, detail, silent) {
   currentStateDetail = detail || "";
   syncStaticTexts();
   const eyebrow = document.getElementById("uiEyebrow"), title = document.getElementById("uiTitle"), desc = document.getElementById("uiDesc");
+  const devBtn = document.getElementById("btnDevSelfTest"); if (devBtn) devBtn.style.display = envStatus.devTest ? "inline-flex" : "none";
+  const devLogBtn = document.getElementById("btnDevCopyLog"); if (devLogBtn) devLogBtn.style.display = envStatus.devTest ? "inline-flex" : "none";
+  try { addClientLog("State -> " + mode + (detail ? " (" + detail + ")" : "") + " | inst=" + (envStatus.installedVersion || "none") + " | autoEn=" + Boolean(envStatus.autoEnabled) + " | steamRun=" + Boolean(envStatus.steamRunning) + " | cleanPend=" + Boolean(envStatus.configCleanPending)); } catch {}
   const millChip = document.getElementById("uiMillChip"), steamPathEl = document.getElementById("uiSteamPath");
   const progWrap = document.getElementById("uiProgWrap"), btnRow = document.getElementById("uiBtnRow");
   steamPathEl.textContent = envStatus.steamPath || (mode === "checking" ? t("detectingPath") : t("steamMissing"));
@@ -1228,6 +1236,60 @@ async function startInstall(cleanMode) {
       } catch { clearInterval(poll); renderState("error", ""); }
     }, 180);
   } catch (e) { renderState("error", e.message); }
+}
+async function runDevSelfTest() {
+  const m = document.getElementById("steamConfirmModal");
+  if (!m) return;
+  const box = m.querySelector(".confirm-box");
+  if (box) box.style.width = "min(650px, 95vw)";
+  document.getElementById("cmTitle").innerHTML = "🧪 Auto-Teste Completo (Sandbox + Backup SHA-256)";
+  document.getElementById("cmBody").innerHTML = "<div>Executando todos os cenários e restaurando backup...</div>";
+  document.getElementById("cmActions").innerHTML = '<button type="button" class="btn" disabled>⏳ Testando...</button>';
+  m.classList.add("is-open");
+  try {
+    const r = await apiFetch("/api/dev-selftest", { method: "POST" });
+    const d = await r.json();
+    window.__devSelfTestLog = String(d.log || "");
+    const okBadge = d.ok
+      ? '<span style="color:#6de3ab">✓ ' + d.passed + '/' + d.total + ' PASSARAM</span>'
+      : '<span style="color:#ff94a8">✗ ' + d.passed + '/' + d.total + ' PASSARAM</span>';
+    document.getElementById("cmTitle").innerHTML = "🧪 Resultado: " + okBadge;
+    document.getElementById("cmBody").innerHTML = '<pre class="dev-log-pre"></pre>';
+    document.getElementById("cmBody").querySelector("pre").textContent = window.__devSelfTestLog;
+    document.getElementById("cmActions").innerHTML =
+      '<button type="button" class="btn primary" id="btnCopyDevLog" onclick="copyDevTestLog()">📋 Copiar Log</button>' +
+      '<button type="button" class="btn" onclick="closeConfirmModal();recheckStatus(true)">Fechar</button>';
+    playSound(d.ok ? "success" : "error");
+  } catch (e) {
+    document.getElementById("cmTitle").textContent = "🧪 Erro no Auto-Teste";
+    document.getElementById("cmBody").textContent = String(e.message || e);
+    document.getElementById("cmActions").innerHTML = '<button type="button" class="btn" onclick="closeConfirmModal()">Fechar</button>';
+    playSound("error");
+  }
+}
+function copyDevTestLog() {
+  try { navigator.clipboard.writeText(window.__devSelfTestLog || ""); } catch {}
+  const b = document.getElementById("btnCopyDevLog");
+  if (b) { b.textContent = "✓ Copiado!"; setTimeout(() => { b.textContent = "📋 Copiar Log"; }, 1800); }
+}
+async function copyManualDevLog() {
+  const b = document.getElementById("btnDevCopyLog");
+  const NL = String.fromCharCode(10);
+  let serverLog = "";
+  try {
+    if (!IS_PREVIEW) {
+      const r = await apiFetch("/api/log");
+      const d = await r.json();
+      serverLog = d.log || "";
+    }
+  } catch (e) { serverLog = "[fetch /api/log error: " + e.message + "]"; }
+  const snap = "=== REPAGE SETUP MANUAL TEST LOG ===" + NL +
+    "Screen=" + currentStateMode + " | Detail=" + (currentStateDetail || "-") + " | Lang=" + activeLang() + NL +
+    "Status=" + JSON.stringify(envStatus) + NL + NL +
+    "--- BACKEND + UAC LOG ---" + NL + (serverLog || "(empty)") + NL +
+    (clientLogLines.length ? (NL + "--- UI EVENTS LOG ---" + NL + clientLogLines.join(NL)) : "");
+  try { await navigator.clipboard.writeText(snap); } catch {}
+  if (b) { b.textContent = "✓ Copiado!"; setTimeout(() => { b.textContent = "📋 Log"; }, 1800); }
 }
 function openPluginFolder() { if (!IS_PREVIEW) apiFetch("/api/open-folder", { method: "POST" }); }
 function closeConfirmModal() {
