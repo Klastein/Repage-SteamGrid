@@ -10,7 +10,7 @@ Browse, filter, preview and apply SteamGridDB artwork for your entire library, w
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Steam%20Deck%20(alpha)-2a475e?style=flat-square)
 [![License](https://img.shields.io/badge/license-MIT-49C695?style=flat-square)](LICENSE)
 
-[**Download**](../../releases/latest) · [Installation](#installation) · [API key](#steamgriddb-api-key) · [Filters](#filters) · [Non-Steam games](#non-steam-games-and-the-steamgriddb-id) · [Features](#features) · [Controls](#controls--shortcuts) · [Troubleshooting](#troubleshooting)
+[**Download**](../../releases/latest) · [Installation](#installation) · [API key](#steamgriddb-api-key) · [Filters](#filters) · [Collections](#collections) · [Non-Steam games](#non-steam-games-and-the-steamgriddb-id) · [Features](#features) · [Controls](#controls--shortcuts) · [Troubleshooting](#troubleshooting)
 
 </div>
 
@@ -245,6 +245,43 @@ On Steam Deck and in Big Picture, filters open in their own sheet with large con
 
 ---
 
+## Collections
+
+The **Collections** tab is a dedicated batch artwork workspace for entire Steam shelves, completely replacing the old "SGDB" button from Easy SteamGrid with a full visual manager.
+
+### How to open
+
+- Switch to the **Collections** tab inside Repage SteamGrid.
+- Or click the **Repage** button injected directly on **Steam Library Home** shelves and **Steam Collection** pages (toggled via *Show Repage button on collections* in Settings).
+
+### Shelves & Live Game Grid
+
+- **Steam shelves:** browse all of your Steam collections (including *All library*, *Installed*, *Local games*, *Favorites*, and custom shelves) with an instant collection filter.
+- **Live cover grid & list:** inspect every game in the active shelf in **Grid view** or **List view**, sorted by *Steam Home order*, *Hours played*, *Alphabetical*, *Recently played*, *Release date*, *Acquisition date*, or *Metacritic score*.
+- **Quick game filters & search:** switch between **All**, **Missing art**, and **Issues** (apps that reported an error during the last batch), or filter by game title.
+- **Per-game overrides & Quick Picker:** toggle individual slots (`Grid`, `Hero`, `Wide Grid`, `Logo`, `Icon`) per game, jump directly to a game's full editor, or click **Choose specific artwork** on any card to open the **Quick Artwork Picker** modal with inline filters and apply a specific image immediately.
+
+### Batch Presets & Options
+
+- **6 built-in presets:** *Fill missing (Safe)*, *Renew full collection*, *Grid only*, *Skip animated*, *Animated only*, and *Restore Steam official* (which deletes custom grid files offline, without requiring an API key).
+- **Custom presets:** save up to **8** custom setups (saved in your JSON backup as well).
+- **Fine-grained controls:** choose **Action** (*Replace* / *Restore Steam official*), **Media** (*All media* / *Skip animated* / *Animated only*), target **Pages** (`Grid`, `Hero`, `Wide Grid`, `Logo`, `Icon`), and switches for **Overwrite existing**, **Skip identical images** (avoiding redundant writes), **Prefer favorited artwork**, **Include NSFW**, and **Respect excluded games** (matching your Excluded APPIDs list).
+
+### Live Progress & Batch Log
+
+- Shows an estimated maximum API call count before you start, then tracks progress live with **Pause**, **Resume**, and safe **Cancel** controls.
+- Use **Show log** / **Copy batch log** / **Clear log** to inspect every processed game and troubleshoot skipped or failed slots.
+
+### Big Picture & Steam Deck Layout
+
+In Big Picture Mode and on Steam Deck, the Collections tab switches to a streamlined controller-first layout split into **three focused sub-tabs** so you reach your covers immediately without scrolling past long configuration forms:
+
+1. **Games:** top quick action bar (showing active slots + estimated calls + Replace/Restore button) right above filters and the 3-level D-pad-navigable game grid.
+2. **Shelves:** fast filter box and a 2-column shelf grid; picking a shelf jumps straight back to **Games**. You can also tap the active shelf pill in the top bar anytime to switch shelves.
+3. **Batch options:** all presets, action/media/slot selectors, switches, and batch log tools grouped cleanly in one place.
+
+---
+
 ## Non-Steam games and the SteamGridDB ID
 
 Steam games are matched to SteamGridDB by their Steam App ID, which is the same for everyone. **Non-Steam shortcuts** (emulators, games from other launchers, standalone executables) have no shared ID, so Repage **searches by the game's name automatically**.
@@ -310,8 +347,8 @@ The same panel has a few more tools:
   - Right-click a vertical library cover → **Grid**
   - Right-click a horizontal cover (Recent, Featured, Big Picture) → **Wide Grid**
   - Right-click a game in the library sidebar → **Icon**
-  - `Ctrl + Shift + R` (or `R2/RT + L3 + R3`) anywhere → toggle the editor on the current game
-- **Auto Replace and collection tools:** replace all artwork for one game in a click, or batch replace / reset whole Steam Collections by artwork type, skipping anything on your **Excluded APPIDs** list. Replacing never overwrites images you picked yourself: use **Reset** first if you want to redo them.
+  - `Ctrl + Shift + R` (customizable) or `L2 + R2 + L3 + R3` (`LT + RT + LS + RS` on Xbox) while Steam is focused → toggle the panel on the current game
+- **Auto Replace and Collections:** replace all artwork for one game in a click, or use the [Collections](#collections) tab to batch replace / restore entire Steam shelves by artwork type, respecting your **Excluded APPIDs** list and skipping identical images.
 - **Wrong match?** Search by name or type any numeric **SteamGridDB ID** straight into the toolbar.
 
 </details>
@@ -328,7 +365,7 @@ The same panel has a few more tools:
 
 - **Library sidebar:** filter by *Games*, *Software*, *Tools* or *Hidden*, star favorites, hide games, and sort by *Alphabetical*, *Recently Played*, *Hours Played*, *Disk Space* or *Acquisition Date*.
 - **Quick jump:** open any game's Library page in the background while the editor stays open.
-- **Portable backups:** export and import your configuration (filters, theme presets, favorite games, favorite artwork, hidden games and SGDB ID overrides) as JSON. Your API key is never exported.
+- **Portable backups:** export and import your configuration (filters, theme presets, batch presets, Collections state, favorite games, favorite artwork, hidden games and SGDB ID overrides) as JSON. Your API key is never exported.
 
 </details>
 
@@ -350,8 +387,8 @@ The same panel has a few more tools:
 <summary><b>Settings and About &amp; Help</b></summary>
 
 - **Account &amp; Backup:** your API key (with an eye button to blur it on screen), automatic update checks, **Check for updates**, and backup export / import.
-- **Panel shortcut:** change the open / close shortcut with the built-in recorder. Use at least one modifier (Ctrl, Alt, Shift) or an F1 to F12 key; Repage warns you if the shortcut has no modifier.
-- **Interface &amp; Performance:** open the panel maximized or remember your window size, keep your own width scale, hide image tags, use the Repage keyboard instead of Steam's, show the SGDB button on Steam Collections, and turn on **Performance mode** for handhelds and low-spec PCs.
+- **Panel shortcut &amp; focus safety:** change the keyboard shortcut with the built-in recorder, toggle keyboard or controller global shortcuts independently in Settings, and rely on automatic **Steam window focus protection** (always active — global shortcuts only open Repage when a Steam window is open and focused, preventing accidental triggers in games or other apps).
+- **Interface &amp; Performance:** open the panel maximized or remember your window size, keep your own width scale, hide image tags, use the Repage keyboard instead of Steam's, show the **Repage** button on Steam Collections, and turn on **Performance mode** for handhelds and low-spec PCs.
 - **Disable WEBP support:** a safety switch if animated WebP images ever crash Steam.
 - **Show Restart Steam button:** an optional shortcut in the header, handy for refreshing cached icons. Off by default.
 - **About &amp; Help:** a quick start guide, tips, troubleshooting, a SteamGridDB Game IDs guide, what's new in each version, credits and **Copy diagnostics** to attach to bug reports.
@@ -364,7 +401,7 @@ The same panel has a few more tools:
 
 | Action | Keyboard / Mouse | Controller |
 | :--- | :--- | :--- |
-| **Open / close panel** | `Ctrl + Shift + R` (customizable in Settings) or double-click a banner | `R2/RT + L3 + R3` |
+| **Open / close panel** | `Ctrl + Shift + R` (customizable in Settings) or double-click a banner | `L2 + R2 + L3 + R3` (`LT + RT + LS + RS` on Xbox) |
 | **Navigate** | Arrow keys / Mouse | D-Pad / Left Stick |
 | **Scroll gallery / page** | Mouse Wheel / `PageUp` / `PageDown` | Right Stick |
 | **Cycle NSFW mode** | Click the NSFW switch | `L2 / LT` |
@@ -378,6 +415,8 @@ The same panel has a few more tools:
 | **Back / close menu or panel** | `Esc` | `B` (Circle) |
 
 **Cycling with the triggers.** `L2 / LT` steps the NSFW filter through **Include → Only → Exclude** and back to Include. `R2 / RT` steps the sort order through **Score → Newest → Author → Resolution** and back to Score.
+
+**Shortcut focus guard.** Global keyboard and controller shortcuts only open or toggle Repage when a Steam window is visible and focused, and each shortcut can be turned off individually in **Settings**.
 
 ---
 

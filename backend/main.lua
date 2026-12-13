@@ -194,13 +194,20 @@ end
 local function is_plain_https_url(url)
     if type(url) ~= "string" or #url > 2048 then return false end
     if url:find("[%c%s\\@]") then return false end
-    return url:match("^https://[^/:?#]+[/?#]?") ~= nil
+    local host, rest = url:match("^https://([^/:?#]+)(.*)$")
+    if not host or host == "" then return false end
+    if host:sub(1, 1) == "." or host:sub(-1) == "." or host:find("..", 1, true) then return false end
+    if rest ~= "" then
+        local first = rest:sub(1, 1)
+        if first ~= "/" and first ~= "?" and first ~= "#" then return false end
+    end
+    return true
 end
 
 local function url_host(url)
     if not is_plain_https_url(url) then return nil end
     local host = url:match("^https://([^/:?#]+)")
-    if not host then return nil end
+    if not host or host == "" then return nil end
     return host:lower()
 end
 
@@ -237,7 +244,18 @@ local function appid_string(appid)
     n = math.floor(n)
     if n < 0 then n = n + 4294967296 end
     if n < 0 or n > 4294967295 then return nil end
-    return string.format("%d", n)
+    return string.format("%.0f", n)
+end
+
+local function json_escape(s)
+    local str = tostring(s or "")
+    str = str:gsub("\\", "\\\\")
+             :gsub('"', '\\"')
+             :gsub("\r", "\\r")
+             :gsub("\n", "\\n")
+             :gsub("\t", "\\t")
+             :gsub("[%c]", " ")
+    return str
 end
 
 -- Reads a small SteamGridDB image for the sidebar logo preview only.
@@ -329,7 +347,7 @@ function call_api_backend(a_bearer, b_endpoint)
         local full_err = "[api-error] Network/HTTP failure on " .. endpoint .. ": " .. emsg
         logger:error(full_err)
         logger:info(full_err)
-        return string.format("{ \"http_status\": 0, \"error\": %q }", emsg)
+        return string.format('{ "http_status": 0, "error": "%s" }', json_escape(emsg))
     end
 
     if response.status ~= 200 then
@@ -524,13 +542,18 @@ function get_image_chunk(a_img_url, b_chunk_index)
     end
 
     local index = tonumber(b_chunk_index)
-    if not index or index < 0 or index ~= math.floor(index) then
+    if not index or index ~= index or index == math.huge or index == -math.huge or index < 0 or index ~= math.floor(index) then
         f:close()
         logger:error("get_image_chunk: invalid chunk index " .. tostring(b_chunk_index))
         return ""
     end
     local offset = index * CHUNK_SIZE
-    f:seek("set", offset)
+    local pos = f:seek("set", offset)
+    if not pos then
+        f:close()
+        logger:error("get_image_chunk: seek failed at offset " .. tostring(offset))
+        return ""
+    end
     local data = f:read(CHUNK_SIZE)
     f:close()
 
@@ -579,6 +602,11 @@ function set_icon_from_url(a_appid, b_img_url, c_extension)
     end
     local bytes = f:read("*a")
     f:close()
+    if type(bytes) ~= "string" or #bytes == 0 then
+        logger:error("set_icon_from_url: empty or unreadable cached file: " .. tmp_path)
+        drop_cached(b_img_url)
+        return false
+    end
 
     local result = icons.write_icon(a_appid, bytes, c_extension)
 
@@ -606,7 +634,7 @@ local function sanitize_file_name(name)
     name = name:gsub('[\\/:*?"<>|%c]', "_")
     name = name:gsub("%s+", " ")
     name = name:gsub("^%s+", ""):gsub("[%. ]+$", "")
-    if #name > 150 then name = name:sub(1, 150) end
+    if #name > 150 then name = name:sub(1, 150):gsub("[%. ]+$", "") end
     if name == "" then name = "image" end
     local stem = name:match("^([^%.]+)") or name
     if WINDOWS_RESERVED_NAMES[stem:upper()] then
@@ -633,8 +661,14 @@ local function read_text_file(path)
 end
 
 local function is_directory(path)
-    local ok, result = pcall(fs.exists, path)
-    return ok and result and true or false
+    if type(fs.is_directory) == "function" then
+        local ok, result = pcall(fs.is_directory, path)
+        return ok and result and true or false
+    end
+    local ok_ex, ex = pcall(fs.exists, path)
+    if not ok_ex or not ex then return false end
+    local ok_ls = pcall(fs.list, path)
+    return ok_ls and true or false
 end
 
 -- Linux / Steam Deck: the Downloads folder can be renamed or translated
@@ -707,6 +741,20 @@ function save_image_to_downloads(a_img_url, b_file_name)
     if not stem or stem == "" then
         stem, ext = safe_name, ""
     end
+    local ext_clean = ext:lower():gsub("^%.", "")
+    if ext_clean == "" or not ALLOWED_MEDIA_EXTS[ext_clean] then
+        local detected_ext = nil
+        local hf = io.open(source_path, "rb")
+        if hf then
+            local head = hf:read(16) or ""
+            hf:close()
+            detected_ext = detect_media_kind(head)
+        end
+        if ext ~= "" then
+            stem = stem .. ext
+        end
+        ext = "." .. (detected_ext or "png")
+    end
 
     local target = dir .. sep .. stem .. ext
     local counter = 1
@@ -735,6 +783,7 @@ function save_image_to_downloads(a_img_url, b_file_name)
     end
 
     local ok = true
+    local total_written = 0
     while true do
         local block = input:read(1024 * 1024)
         if not block then break end
@@ -743,12 +792,15 @@ function save_image_to_downloads(a_img_url, b_file_name)
             ok = false
             break
         end
+        total_written = total_written + #block
     end
+    local src_size = input:seek("end") or total_written
     input:close()
-    output:close()
+    local flushed = output:flush()
+    local closed = output:close()
 
-    if not ok or not file_exists(target) then
-        os.remove(target)
+    if not ok or flushed == false or closed == false or total_written ~= src_size or not file_exists(target) then
+        pcall(os.remove, target)
         logger:error("save_image_to_downloads: write failed for " .. target)
         return ""
     end
@@ -881,7 +933,7 @@ function read_artwork_preview(a_appid, b_imagetype)
                 -- The preview crosses the IPC bridge as base64 and Lua calls are
                 -- serialized, so keep it small. Bigger files are reported as "toobig"
                 -- (the UI keeps its cached thumbnail instead of clearing it).
-                local max_size = 8 * 1024 * 1024
+                local max_size = 24 * 1024 * 1024
                 if size > max_size then
                     found_oversized = true
                     f:close()
@@ -920,18 +972,95 @@ function read_artwork_preview(a_appid, b_imagetype)
     return ""
 end
 
+local function inspect_media_bytes(f, ext)
+    f:seek("set", 0)
+    local head = f:read(65536) or ""
+    if #head < 12 then return false, ext end
+    if ext == "webm" or head:sub(1, 4) == "\26\69\223\163" then
+        return true, "webm"
+    end
+    if head:sub(1, 3) == "\255\216\255" then
+        return false, "jpg"
+    end
+    if head:sub(1, 4) == "\0\0\1\0" then
+        return false, "ico"
+    end
+    if head:sub(1, 4) == "RIFF" and head:sub(9, 12) == "WEBP" then
+        local pos = 12
+        for _ = 1, 64 do
+            if not f:seek("set", pos) then break end
+            local ch = f:read(8)
+            if not ch or #ch < 8 then break end
+            local fourcc = ch:sub(1, 4)
+            local b1, b2, b3, b4 = ch:byte(5, 8)
+            local clen = b1 + b2 * 256 + b3 * 65536 + b4 * 16777216
+            if fourcc == "ANIM" or fourcc == "ANMF" then
+                return true, "webp"
+            end
+            if fourcc == "VP8X" and clen >= 1 then
+                local flags = f:read(1)
+                if flags and #flags == 1 and (math.floor(flags:byte(1) / 2) % 2 == 1) then
+                    return true, "webp"
+                end
+            end
+            if clen < 0 or clen > 64 * 1024 * 1024 then break end
+            pos = pos + 8 + clen + (clen % 2)
+        end
+        return false, "webp"
+    end
+    if head:sub(1, 4) == "GIF8" then
+        if head:find("NETSCAPE2.0", 1, true) ~= nil then return true, "gif" end
+        local p1 = head:find("\33\249\4", 1, true)
+        if p1 and head:find("\33\249\4", p1 + 3, true) then return true, "gif" end
+        return false, "gif"
+    end
+    if head:sub(1, 8) == "\137PNG\13\10\26\10" then
+        f:seek("set", 8)
+        for _ = 1, 64 do
+            local ch = f:read(8)
+            if not ch or #ch < 8 then break end
+            local b1, b2, b3, b4 = ch:byte(1, 4)
+            local clen = ((b1 * 256 + b2) * 256 + b3) * 256 + b4
+            local ctype = ch:sub(5, 8)
+            if ctype == "acTL" then return true, "png" end
+            if ctype == "IDAT" or ctype == "IEND" then break end
+            if clen < 0 or clen > 32 * 1024 * 1024 then break end
+            f:seek("cur", clen + 4)
+        end
+        return false, "png"
+    end
+    return false, ext
+end
+
 function artwork_file_path(a_appid, b_imagetype, c_ext)
     local suffix = ARTWORK_STEM_SUFFIX[b_imagetype]
     local app = appid_string(a_appid)
-    local ext = sanitize_ext(c_ext)
-    if suffix == nil or not app or not ext then return "" end
-    local file_name = app .. suffix .. "." .. ext
+    if suffix == nil or not app then return "" end
+    local req = tostring(c_ext or ""):lower()
+    local want_meta = (req == "meta")
+    local exts
+    if req == "any" or want_meta then
+        exts = { "png", "jpg", "jpeg", "webp", "gif", "webm", "ico" }
+    else
+        local ext = sanitize_ext(c_ext)
+        if not ext then return "" end
+        exts = { ext }
+    end
     for _, grid_dir in ipairs(icons.grid_dirs(false, true)) do
-        local path = fs.join(grid_dir, file_name)
-        local f = io.open(path, "rb")
-        if f then
-            f:close()
-            return path
+        for _, ex in ipairs(exts) do
+            local path = fs.join(grid_dir, app .. suffix .. "." .. ex)
+            local f = io.open(path, "rb")
+            if f then
+                if not want_meta then
+                    f:close()
+                    return path
+                end
+                local size = f:seek("end") or 0
+                local is_anim, real_fmt = inspect_media_bytes(f, ex)
+                f:close()
+                local kind = is_anim and "animated" or "static"
+                return path .. "|" .. tostring(size) .. "|" .. kind .. "|" .. tostring(real_fmt or ex)
+            end
         end
     end
     return ""
@@ -1110,11 +1239,15 @@ function get_update_zip_chunk(a_chunk_index)
     local f = io.open(UPDATE_ZIP_CACHE, "rb")
     if not f then return "" end
     local index = tonumber(a_chunk_index)
-    if not index or index < 0 or index ~= math.floor(index) then
+    if not index or index ~= index or index == math.huge or index == -math.huge or index < 0 or index ~= math.floor(index) then
         f:close()
         return ""
     end
-    f:seek("set", index * CHUNK_SIZE)
+    local pos = f:seek("set", index * CHUNK_SIZE)
+    if not pos then
+        f:close()
+        return ""
+    end
     local data = f:read(CHUNK_SIZE)
     f:close()
     if not data or #data == 0 then return "" end
@@ -1226,10 +1359,13 @@ end
 
 local STAGED_FILES = {}
 
+local STAGE_ACTIVE = false
+
 function begin_update_stage()
     local dir = resolve_plugin_dir()
     if not dir then return "no_plugin_dir" end
     if not can_write_in(dir) then return "no_write_permission" end
+    STAGE_ACTIVE = false
     STAGED_FILES = {}
     local stage_dir = dir .. path_separator() .. ".repage_update_stage"
     if is_symlink_path(stage_dir) then
@@ -1242,10 +1378,14 @@ function begin_update_stage()
     pcall(fs.create_directories, stage_dir)
     if is_symlink_path(stage_dir) then return "stage_symlink_blocked" end
     if not can_write_in(stage_dir) then return "no_write_permission" end
+    STAGE_ACTIVE = true
     return "ok"
 end
 
+local MAX_STAGE_FILE_BYTES = 24 * 1024 * 1024
+
 function stage_update_file(a_rel_path, b_b64_data)
+    if not STAGE_ACTIVE then return "stage_not_initialized" end
     local rel = tostring(a_rel_path or ""):gsub("\\", "/")
     if rel == ".millennium/Dist/index.js" then rel = ".millennium/dist/index.js" end
     if not is_safe_rel_path(rel) then return "invalid_path" end
@@ -1255,17 +1395,24 @@ function stage_update_file(a_rel_path, b_b64_data)
     if not dir then return "no_plugin_dir" end
     local sep = path_separator()
     local stage_dir = dir .. sep .. ".repage_update_stage"
+    if is_symlink_path(stage_dir) or not is_directory(stage_dir) then return "stage_not_initialized" end
     if path_has_symlink_component(stage_dir, rel) then return "stage_symlink_blocked:" .. rel end
+    if type(b_b64_data) ~= "string" or #b_b64_data > 34 * 1024 * 1024 then return "file_too_large:" .. rel end
     local bytes = base64_decode(b_b64_data)
+    if #bytes > MAX_STAGE_FILE_BYTES then return "file_too_large:" .. rel end
     local stage_path = stage_dir .. sep .. (is_windows and rel:gsub("/", "\\") or rel)
     local parent = stage_path:match("^(.*)[/\\][^/\\]+$")
     if parent then pcall(fs.create_directories, parent) end
     if path_has_symlink_component(stage_dir, rel) then return "stage_symlink_blocked:" .. rel end
     local f = io.open(stage_path, "wb")
     if not f then return "write_failed:" .. rel end
-    local ok = f:write(bytes)
-    f:close()
-    if not ok then return "write_failed:" .. rel end
+    local ok_w = f:write(bytes)
+    local ok_f = f:flush()
+    local ok_c = f:close()
+    if not ok_w or ok_f == false or ok_c == false then
+        pcall(os.remove, stage_path)
+        return "write_failed:" .. rel
+    end
     STAGED_FILES[rel] = stage_path
     return "ok"
 end
@@ -1294,37 +1441,51 @@ local function replace_file_safely(tmp_dst, final_dst, expected_bytes)
     local old_swap = final_dst .. ".old_swap"
     pcall(os.remove, old_swap)
     local had_existing = file_exists(final_dst)
+    local has_old_backup = false
     if had_existing then
         local moved_old = os.rename(final_dst, old_swap)
         if moved_old then
+            has_old_backup = true
             local moved_new = os.rename(tmp_dst, final_dst)
             if moved_new and verify_file_size(final_dst, #expected_bytes) then
                 pcall(os.remove, old_swap)
                 return true
             end
             pcall(os.remove, final_dst)
-            os.rename(old_swap, final_dst)
+        else
+            local ok_cp, cp_res = pcall(fs.copy, final_dst, old_swap)
+            if ok_cp and cp_res ~= false and file_exists(old_swap) then
+                has_old_backup = true
+            end
+        end
+        if not has_old_backup then
+            pcall(os.remove, tmp_dst)
+            return false
         end
     else
         if os.rename(tmp_dst, final_dst) and verify_file_size(final_dst, #expected_bytes) then
             return true
         end
+        pcall(os.remove, final_dst)
     end
     local wf = io.open(final_dst, "wb")
     if not wf then
         pcall(os.remove, tmp_dst)
+        if has_old_backup and file_exists(old_swap) then
+            os.rename(old_swap, final_dst)
+        end
         return false
     end
     local ok_direct = wf:write(expected_bytes)
     local ok_flush = wf:flush()
-    wf:close()
+    local ok_close = wf:close()
     pcall(os.remove, tmp_dst)
-    if ok_direct and ok_flush ~= false and verify_file_size(final_dst, #expected_bytes) then
+    if ok_direct and ok_flush ~= false and ok_close ~= false and verify_file_size(final_dst, #expected_bytes) then
         pcall(os.remove, old_swap)
         return true
     end
-    if had_existing and file_exists(old_swap) then
-        pcall(os.remove, final_dst)
+    pcall(os.remove, final_dst)
+    if has_old_backup and file_exists(old_swap) then
         os.rename(old_swap, final_dst)
     end
     return false
@@ -1351,6 +1512,10 @@ end
 local function inspect_backup_dir(bdir)
     if not bdir or bdir == "" then
         return "error", nil, "invalid_path"
+    end
+    if is_symlink_path(bdir) then
+        logger:error("[self-update] Backup dir is a symlink (blocked): " .. tostring(bdir))
+        return "error", nil, "backup_symlink_blocked"
     end
     local ok_ex, exists = pcall(fs.exists, bdir)
     if not ok_ex then
@@ -1474,6 +1639,7 @@ end
 
 local function purge_unpromoted_backup_dir(bdir, sep, rel_list)
     if not bdir then return false, "invalid_path" end
+    if is_symlink_path(bdir) then return false, "backup_symlink_blocked" end
     local state, entries = inspect_backup_dir(bdir)
     if state == "missing" or state == "empty" then
         pcall(fs.remove, bdir)
@@ -1550,6 +1716,7 @@ end
 
 local function cleanup_backup_dir(bdir, sep, rel_list)
     if not bdir then return false, "invalid_path" end
+    if is_symlink_path(bdir) then return false, "backup_symlink_blocked" end
     local init_state = inspect_backup_dir(bdir)
     if init_state == "missing" then return true, "clean" end
     if init_state == "error" then
@@ -1581,7 +1748,8 @@ local function cleanup_backup_dir(bdir, sep, rel_list)
     end
     if type(entries) == "table" then
         for _, entry in ipairs(entries) do
-            if entry.is_file and entry.path ~= cpath and entry.path ~= jpath then
+            local bname = icons.base_name(entry.path)
+            if entry.is_file and bname ~= "journal.committed" and bname ~= "journal.txt" then
                 pcall(os.remove, entry.path)
                 if file_exists(entry.path) then
                     all_baks_removed = false
@@ -1618,8 +1786,11 @@ local function parse_active_journal(jcontent)
     local entries = {}
     local saw_end = false
     local end_count = -1
+    local skipped_header = false
     for line in jcontent:gmatch("[^\r\n]+") do
-        if line ~= first_line then
+        if expected_count and not skipped_header and line == first_line then
+            skipped_header = true
+        else
             local ec = line:match("^END_JOURNAL\t(%d+)$")
             if ec then
                 saw_end = true
@@ -1692,6 +1863,14 @@ local function recover_interrupted_update()
     for i = #entries, 1, -1 do
         local item = entries[i]
         local state, rel = item.state, item.rel
+        if not is_safe_rel_path(rel) or not ALLOWED_UPDATE_FILES[rel] then
+            logger:error("[self-update] Aborting recovery: unsafe or disallowed journal path: " .. tostring(rel))
+            return false
+        end
+        if path_has_symlink_component(dir, rel) then
+            logger:error("[self-update] Aborting recovery: symlink component in target path: " .. tostring(rel))
+            return false
+        end
         table.insert(rels, rel)
         local dst = dir .. sep .. rel:gsub("/", sep)
         pcall(os.remove, dst .. ".tmp_new")
@@ -1828,6 +2007,9 @@ function commit_staged_update()
         if path_has_symlink_component(stage_dir, target_rel) or is_symlink_path(src_path) then
             return "stage_symlink_blocked:" .. tostring(target_rel)
         end
+        if path_has_symlink_component(dir, target_rel) then
+            return "target_symlink_blocked:" .. tostring(target_rel)
+        end
         local rf = io.open(src_path, "rb")
         if not rf then return "stage_open_failed:" .. target_rel end
         local new_bytes = rf:read("*a")
@@ -1859,7 +2041,13 @@ function commit_staged_update()
         return a < b
     end)
 
+    if is_symlink_path(bdir) then
+        return "backup_symlink_blocked"
+    end
     pcall(fs.create_directories, bdir)
+    if is_symlink_path(bdir) then
+        return "backup_symlink_blocked"
+    end
     local journal_lines = { "ACTIVE\t" .. tostring(#ordered_rels) }
     for _, rel in ipairs(ordered_rels) do
         local b = backups[rel]
@@ -1964,6 +2152,7 @@ function commit_staged_update()
     end
 
     local clean_ok, clean_state = cleanup_backup_dir(bdir, sep, ordered_rels)
+    STAGE_ACTIVE = false
     STAGED_FILES = {}
     local stage_clean_ok = remove_tree_safe(dir .. sep .. ".repage_update_stage", 0)
     if not stage_clean_ok then

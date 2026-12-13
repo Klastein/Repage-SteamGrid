@@ -10,6 +10,110 @@ Available in all 7 supported languages: English, Português (Brasil), Español,
 日本語, 한국어, Русский, and Français.
 ================================================================================
 
+Repage SteamGrid 6.5.0 - Big Picture Collections Redesign & Full-Tab D-Pad Precision
+-----------------------------------------------------------------------------------
+* Big Picture Collections Redesign: split Big Picture Collections into 3 focused sub-tabs (`Games`, 2-column `Shelves`, and `Batch options`) with conditional DOM mounting so opening Collections shows the active shelf pill, quick batch CTA, and game grid immediately without scrolling past long batch forms.
+* Full-Tab Row-Band D-Pad Navigation (`egRowBandsNavDirection`): extended deterministic visual row-band navigation to Settings (`.repage-settings-page`), Personalization (`.repage-personalization`), and About (`.repage-about`) in both Desktop and Big Picture modes, keeping Left/Right strictly on the active row and exiting cleanly at the left edge.
+* Enriched `[pad-nav]` Trace Logging: `egPadElDesc` now extracts contextual parent labels for switches and controls without inner text, and Library/Tabs/Explicit transitions are now recorded alongside Collections and page moves.
+
+Repage SteamGrid 6.4.5 - Collections D-Pad Navigation Rebuild & Shortcut Safety
+-----------------------------------------------------------------------------
+* Collections D-pad Navigation: rebuilt D-pad navigation inside the Collections tab into 3 isolated panels (Header / Shelves / Main) with strictly ordered tool bands and 3-level game card traversal (cover overlay buttons -> slot action bar -> card open pick), eliminating sideways jumps on Up/Down and skipped rows/filters on Left/Right.
+* D-Pad Focus Trace Logging: added `[pad-nav]` tracing (direction, zone, source -> destination element, and route) batched into the plugin log and `PadNavTrace` telemetry report.
+* Focused Steam Window Guard (Always On): opening or toggling Repage via global keyboard or controller shortcuts is now strictly blocked unless a Steam window is open, visible, and focused (`visibilityState === "visible"` and `hasFocus()`), preventing accidental popups while playing games or using other apps.
+* Updated Controller Shortcut & Settings Toggles: changed the controller open/close combo to `L2 + R2 + L3 + R3` (`LT + RT + LS + RS` on Xbox) with updated glyphs in About & Help, and added dedicated toggles in Settings to enable/disable opening Repage by controller shortcut or keyboard shortcut.
+
+Repage SteamGrid 6.4.4 - Ecosystem Hardening, Memory/Performance & Controller Polish
+---------------------------------------------------------------------------------
+* Security & Backend (Lua): hardened update journal path recovery validation, symlink guards on backup and live targets, strict multi-account icon isolation in icons.lua, safer atomic file replacement without unbacked truncation, accurate RIFF/VP8X/PNG/GIF/JPG/ICO binary inspection, Downloads extension allowlist, HTTPS host/port validation, and NaN/huge/seek guards on chunks.
+* Performance & Memory: fixed desktop PerformanceObserver leak, added mounted-card-aware LRU Blob URL retention and in-flight deduplication in Collections, eliminated duplicate initial shelf IPC, restored library React.memo and hover-prefetch cancellation, and released video pool decoders cleanly.
+* Reliability, Updater & Backup: eliminated concurrent API status races and cancelled-promise propagation, added HTTP 401/403 detection on cached SGDB IDs in batch/Quick Picker, added reentrancy guard on self-update install, fixed apply() retry and local file validation order, fixed egLuaBool/timeout handling on icons, and preserved favAt/score/negative AppIDs/language/blur in Backup.
+* Controls, Big Picture, CSS & i18n: fixed Virtual Keyboard D-pad/A navigation and z-index over modals, locked Big Picture R3 inside overlays, fixed Numpad shortcuts and mouse modality blur, protected NSFW preferences in surgical filter unblocking, fixed high-contrast focus rings and Performance Mode CSS overrides, and completed missing translations across all 7 languages.
+
+Repage SteamGrid 6.4.3 - Collections Infinite-Scroll Hook Order Hotfix
+--------------------------------------------------------------------
+* Fixed ReferenceError on opening the Collections tab by placing the infinite-scroll sentinel useEffect after shownApps initialization.
+
+Repage SteamGrid 6.4.2 - Full Controller/Big Picture Collections Navigation, Modal Focus Trap & Auto Infinite Scroll
+--------------------------------------------------------------------------------------------------------------------
+* Overhauled controller & D-pad navigation in Collections (Desktop Gamepad API and Big Picture / Steam Deck) so focus moves freely across Shelves, Presets, Action/Media/Page controls, Switches, Sort, and Game cards with automatic scroll-into-view.
+* Fixed focus leaking behind the Quick Artwork Picker modal by registering it as a full controller modal layer (data-eg-layer + data-eg-col-picker) with strict focus containment, scroll lock, and B/Circle dismissal restoring exact card focus.
+* Increased initial Collections cover count to 40 and added automatic infinite-scroll loading (+40 on scroll).
+
+Repage SteamGrid 6.4.1 - First-Load Fluxuos Shelf Preloader, Scroll-Paused APNG Posters & Zero Global Re-Renders
+---------------------------------------------------------------------------------------------------------------
+* Added a sleek Fluxuos preloader on the first visit to an uncached shelf so the top 12 covers load cleanly before revealing the grid (0ms instant reveal on subsequent visits).
+* Eliminated global Collections re-renders during cover loading by localizing per-card disk state inside EgColGameCard.
+* Paired live animated custom covers with lightweight 200x300 static WebP posters that swap in automatically while scrolling or off-screen, restoring smooth 60 FPS scrolling even with large 20-40 MB APNG covers.
+
+Repage SteamGrid 6.4.0 - True Binary Format Detection (WebP/APNG/GIF), Include NSFW Toggle & Steam Home Shelf Sorting
+---------------------------------------------------------------------------------------------------------------------
+* Upgraded backend/main.lua artwork_file_path('meta') to inspect real file magic bytes (RIFF/WEBP, PNG with chunk walker for acTL, GIF8, EBML/WebM) regardless of Steam's .png filename extension — fixing 'Skip animated' skipping animated WebP/APNG files saved as .png.
+* Added an 'Include NSFW' toggle directly in Collections (off by default, saved in persistence and Backup).
+* Added Steam Home shelf sorting detection ('Steam Home order' default + manual sort dropdown for Hours played, Alphabetical, Recently played, Release date, Acquisition date, and Metacritic score) and refreshed About & Help across all 7 languages.
+
+Repage SteamGrid 6.3.9 - Binary APNG/WebP/GIF Detection, Live Animated Collection Covers & Modern Steam Cover URLs
+------------------------------------------------------------------------------------------------------------------
+* Added fast 4KB binary header inspection in backend/main.lua (artwork_file_path 'meta') to accurately detect animated APNG (.png with acTL), animated WebP, animated GIF, and WebM files on disk.
+* Fixed 'Skip animated' / 'Animated only' with Overwrite OFF so existing animated APNG covers are reliably replaced by static ones (and vice versa), with detailed per-skip reasons logged.
+* Raised disk preview limit to 24 MB and rendered animated custom covers live via Blob URLs in the Collections grid (matching Steam library behavior, while keeping Quick Picker hover-to-play).
+* Resolved hashed modern Steam official capsule URLs via appStore.GetAppOverviewByAppID() (fixing fallback placeholders on newer Steam games such as Resident Evil Requiem).
+
+Repage SteamGrid 6.3.8 - Surgical Identical-Image Skip, Smart Media Switching, New Slot Priority & Full Persistence
+-----------------------------------------------------------------------------------------------------------------
+* Added surgical 'Skip identical images' deduplication (verified by both real disk file path+byte-size signature and applied URL) so re-runs never waste downloads on unchanged artwork and never false-skip manually edited files.
+* Fixed switching between Static ('Skip animated') and Animated ('Animated only') presets so existing covers of the opposite media type are cleanly replaced while identical ones are skipped.
+* Reordered Collections page buttons by batch priority (Grid, Hero, Wide Grid, Logo, Icon) with Grid + Hero + Wide Grid enabled by default.
+* Added full Collections persistence across panel/Steam restarts (and Export/Import Backup): remembers active shelf, mode, media filter, toggles, global slots, and all per-game icon toggles.
+
+Repage SteamGrid 6.3.7 - Instant Per-Card Live Cover Updates, Zero-Flicker Memoization & Fixed Progress Thumbnail
+---------------------------------------------------------------------------------------------------------------
+* Added per-appid live cover listeners so each game card updates immediately as soon as its artwork finishes applying during a batch run (including animated covers >8 MB), with zero flicker on neighboring cards.
+* Fixed the Collections progress banner thumbnail when applying WebM animated art, cleanly rendering video previews or falling back to the game's icon.
+* Stabilized onDiskSync callback to keep EgColGameCard React.memo fully effective and switched .repage-col-main to Big-Picture-safe contain: layout style.
+
+Repage SteamGrid 6.3.6 - Scroll-Paced Cover Queue, Scroll/Frame Telemetry & Live Disk Change Sync
+-------------------------------------------------------------------------------------------------
+* Added scroll-pacing to Collections cover loading (pausing disk/canvas work during active scroll, running 1 cover at a time) plus full ColScroll and ColFrames telemetry in Copy batch log and Copy diagnostics.
+* Added lightweight disk signature verification (path + byte size, zero Base64 transfer when unchanged) on tab open, shelf switch, window focus, and editor apply/reset so manual deletions or replacements in Steam's grid folder update cards automatically.
+
+Repage SteamGrid 6.3.5 - Real Disk Cover Loading, Independent Shelf Scroll, Memoized Cards & Native Steam Shelf Order
+---------------------------------------------------------------------------------------------------------------------
+* Fixed custom Grid cover loading from disk in Collections by parsing read_artwork_preview()'s real 'mime\nbase64' format, downscaling image and WebM covers to lightweight 200x300 WebP Blob thumbnails.
+* Isolated EgColGameCard (React.memo), EgColProgressBanner, and EgColQuickPicker to slash Collections render overhead and deliver butter-smooth scrolling.
+* Gave the Steam Shelves column and the Collections main area independent desktop scrollbars so shelves never clip or scroll off screen.
+* Matched native Steam shelf ordering (hiding empty Favorites, keeping Soundtracks last, supporting Steam Family shelves) and defaulted to the first Steam shelf.
+
+Repage SteamGrid 6.3.4 - Real Disk Truth for Missing-Only Mode, Downscaled Cover Thumbnails & Collections Perf Telemetry
+------------------------------------------------------------------------------------------------------------------------
+* Fixed missing-only batch runs skipping games due to stale localStorage flags by using real filesystem checks (artwork_file_path) as the single source of truth with automatic localStorage self-healing and exact skipped file paths in logs.
+* Optimized Collections Grid performance by downscaling custom disk covers to lightweight 220x330 WebP Blob thumbnails (auto-revoked on LRU eviction), removing per-card backdrop-filter GPU layers, and applying content-visibility: auto.
+* Added detailed Collections UI & Cover loading telemetry (render times, disk cover raw->thumb savings, Steam cover timings, Quick Picker timings) to both Copy batch log and About & Help -> Copy diagnostics.
+
+Repage SteamGrid 6.3.3 - Visual Cover Grid Cards, Grouped Modern Tiles, Quick Picker Filters & Translation Fix
+-------------------------------------------------------------------------------------------------------------
+* Added a visual Grid card view (default, with Grid/List toggle) in Collections showing each game's real custom Grid artwork from disk (falling back to official Steam covers) with live refresh, clickable per-game slot icons, and quick Pick Art.
+* Styled the Collections batch controls with grouped modern tiles (Action, Media, Pages) and native rounded switches (EgToggle), restored the official ANIM badge over animated Quick Picker previews, and added compact NSFW / Media / Tab Filters controls inside the Quick Picker modal.
+* Fixed the singular 'Applied' translation on card status medallions across all 7 languages (separated from plural 'Batch applied').
+
+Repage SteamGrid 6.3.2 - Animated Quick Picker Previews, Progress Medallion, 6 Smart Presets & Responsive Polish
+----------------------------------------------------------------------------------------------------------------
+* Fixed animated WebM/WebP previews in the Collections Quick Artwork Picker using the GPU EGA renderer, hid empty 0 scores, and added the live circular apply progress medallion directly over picker cards.
+* Added a Media filter (All / Skip animated / Animated only) saved in custom presets & Backup, expanded built-in presets to 6 (including Grid only, Skip animated, and Animated only), and built a prominent high-visibility Execute/Restore CTA bar.
+* Moved Soundtracks shelves always to the bottom, excluded Steam tools inside collections when tools are hidden, and refined responsive wrapping on narrow windows and Steam Deck.
+
+Repage SteamGrid 6.3.1 - Collections UI Redesign, Clickable Per-Game Slot Icons & Highest-Score API Dimension Querying
+----------------------------------------------------------------------------------------------------------------------
+* Redesigned the Collections tab with dark acrylic inputs, glass cards, real clickable per-game page icons (Hero, Logo, Grid, Wide Grid, Icon) to toggle individual slots per game, and proportional Quick Artwork Picker cards with score and ANIM badges.
+* Passed active Dimensions directly in SteamGridDB API queries (fixing empty Wide Grid results on page 0), stamped static/animated types properly, and forced Highest Score ordering in batch runs and Quick Picker.
+* Expanded About & Help -> Copy diagnostics with full per-tab filter configs, recent errors, and the detailed Collections batch log.
+
+Repage SteamGrid 6.3.0 - Collections Tab, Fast Anti-429 Batch Studio & Independent Repage Button
+-----------------------------------------------------------------------------------------------
+* Replaced the legacy 50px 'SGDB' 3-level context menu with a dedicated Collections tab in the Repage sidebar and an independent Repage button inside Steam Collections (coexisting with Easy SteamGrid with Repage priority).
+* Built a fast page-0 anti-429 batch engine with live Pause, Resume, Cancel, real disk verification via artwork_file_path('any'), favorite-artwork preference, 4 built-in presets + up to 8 custom presets (included in Export/Import Backup), per-game quick artwork picker, post-run issue filter, and full copyable batch logs.
+* Updated Auto Replace to use the fast anti-429 engine with full Millennium logging and refreshed About & Help across all 7 languages.
+
 Repage SteamGrid 6.2.3 - Packaging, Linux Script & Documentation Polish
 ------------------------------------------------------------------------
 * Fixed lowercase .millennium/dist/.check_tmp.js ignore rule in .gitignore for Linux builds.

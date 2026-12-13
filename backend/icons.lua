@@ -52,7 +52,7 @@ local function normalize_appid(appid)
     n = math.floor(n)
     if n < 0 then n = n + 4294967296 end
     if n < 0 or n > 4294967295 then return nil end
-    return string.format("%d", n)
+    return string.format("%.0f", n)
 end
 
 local function sanitize_extension(ext, default_ext)
@@ -299,7 +299,7 @@ local function read_u32(bytes, offset)
 end
 
 local function extract_png_from_ico(bytes)
-    if #bytes < 6 then return nil end
+    if type(bytes) ~= "string" or #bytes < 6 then return nil end
     if read_u16(bytes, 0) ~= 0 or read_u16(bytes, 2) ~= 1 then return nil end
     local count = read_u16(bytes, 4)
 
@@ -366,11 +366,22 @@ function M.write_icon(appid, bytes, extension)
         extension = "png"
     end
 
+    if type(bytes) ~= "string" or #bytes == 0 then
+        logger:error("write_icon: empty icon payload for appid " .. appid)
+        return false
+    end
+
+    local dirs = M.grid_dirs(true)
+    if #dirs == 0 then
+        logger:error("write_icon: no resolved target grid directory (multi-account isolation guard) for appid " .. appid)
+        return false
+    end
+
     local wrote_any = false
     local base = appid .. "_icon"
 
     local file_name = base .. "." .. extension
-    for _, grid_dir in ipairs(M.grid_dirs(true)) do
+    for _, grid_dir in ipairs(dirs) do
         remove_matching_stem(grid_dir, base, extension)
         if write_bytes(fs.join(grid_dir, file_name), bytes) then
             wrote_any = true
@@ -389,11 +400,15 @@ function M.write_icon(appid, bytes, extension)
             for _, entry in ipairs(safe_list(app_cache_dir)) do
                 if is_hashed_icon_file(entry) then
                     local backup_path = entry.path .. BACKUP_SUFFIX
-                    if not safe_exists(backup_path) then
-                        pcall(fs.copy, entry.path, backup_path)
+                    local backup_ready = safe_exists(backup_path)
+                    if not backup_ready then
+                        local ok_cp, cp_res = pcall(fs.copy, entry.path, backup_path)
+                        backup_ready = ok_cp and cp_res ~= false and safe_exists(backup_path)
                     end
-                    if write_bytes(entry.path, bytes) then
+                    if backup_ready and write_bytes(entry.path, bytes) then
                         wrote_any = true
+                    elseif not backup_ready then
+                        logger:error("write_icon: could not create backup " .. tostring(backup_path) .. "; skipping overwrite")
                     end
                 end
             end
@@ -413,8 +428,20 @@ function M.clear_icon(appid)
         logger:error("clear_icon: invalid appid")
         return false
     end
+    local dirs = M.grid_dirs(false)
+    if #dirs == 0 then
+        logger:error("clear_icon: no resolved target grid directory (multi-account isolation guard) for appid " .. appid)
+        return false
+    end
+
     local base = appid .. "_icon"
     local changed = false
+
+    for _, grid_dir in ipairs(dirs) do
+        if remove_matching_stem(grid_dir, base) then
+            changed = true
+        end
+    end
 
     local cache_dir = steam_library_cache_path()
     if cache_dir and safe_exists(cache_dir) then
@@ -439,12 +466,6 @@ function M.clear_icon(appid)
                     end
                 end
             end
-        end
-    end
-
-    for _, grid_dir in ipairs(M.grid_dirs(false)) do
-        if remove_matching_stem(grid_dir, base) then
-            changed = true
         end
     end
 
